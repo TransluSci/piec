@@ -1,0 +1,81 @@
+
+name: Publish PIEC to PyPI
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: python -m pip install build twine pyyaml
+
+      - name: Verify release versions match
+        run: |
+          python - <<'PY'
+          import os
+          import runpy
+          import yaml
+
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          package = runpy.run_path("src/piec/_version.py")["__version__"]
+
+          with open("CITATION.cff") as f:
+              citation = str(yaml.safe_load(f)["version"])
+
+          if not tag == package == citation:
+              raise SystemExit(
+                  f"Version mismatch: tag={tag}, "
+                  f"package={package}, citation={citation}"
+              )
+
+          print(f"All versions match: {tag}")
+          PY
+
+      - name: Build package
+        run: python -m build
+
+      - name: Check package
+        run: python -m twine check dist/*
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-package
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+
+    environment:
+      name: pypi
+      url: https://pypi.org/project/piec/
+
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: python-package
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
