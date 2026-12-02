@@ -70,7 +70,7 @@ On top of this three-level standardized instrument control, within `piec.measure
 
 Finally, in the top-level Measurement repository, GUIs are provided using a class in `piec.measurement.gui_utils.py` which leverages tkinter and Matplotlib [@hunter2007matplotlib], as well as python notebooks where the measurement and driver classes can be run directly. Useful background on measurements is included in the notebooks as well as Markdown files in the same directory.
 
-The layered architecture means that a researcher can work at whatever level their experiment requires, whether that is coding driver methods for new setups, creating `Measurement` classes for running experiments, or using the pre-existing graphical interfaces for routine tasks without writing code. Standard Python packages such as NumPy [@harris2020array] and pandas [pandas2026] are used throughout the workflow.
+The layered architecture means that a researcher can work at whatever level their experiment requires, whether that is coding driver methods for new setups, creating `Measurement` classes for running experiments, or using the pre-existing graphical interfaces for routine tasks without writing code. Standard Python packages such as NumPy [@harris2020array] and pandas [@pandas2026] are used throughout the workflow.
 
 In the case that an instrument isn't supported or a new measurement class is needed, extending `PIEC` only requires implementing the relevant driver or measurment subclass, respectively, without modifying other existing code.
 
