@@ -60,7 +60,7 @@ Third, while existing frameworks provide robust scripting environments, they are
 
 The main principle behind `PIEC`'s instrument control design is to provide a user-friendly API that researchers can use to ensure continuity between different instrument manufacturers and experimental setups. The instrument drivers are designed with a “type-first” philosophy, and can be understood as having three layers of abstraction.
 
-![Diagram of PIEC architecture](docs/source/_static/PIEC_diagram.png){width="40%"}
+![Diagram of PIEC architecture](docs/source/_static/PIEC_diagram.png){width="55%"}
 
 Within `piec.drivers`, the base `Instrument` class (Level 1) is a parent class which defines the minimum requirements of any instrument driver in general, wrapping PyVISA [@Grecco2023] for resource management. The `Scpi` child class optionally extends this with vetted implementations for Standard Commands for Programmable Instruments (SCPI)-compliant devices [@scpi1999spec]. Driver classes (Level 2) — such as `Oscilloscope`, `Awg`, and `lockin` — define the required methods and parameter standards for the drivers to implement. Specific instrument models (Level 3) inherit from these classes and implement the hardware-specific logic. Each instrument category also provides a `VirtualInstrument` that returns simulated responses, enabling development and testing without physical hardware.
 
