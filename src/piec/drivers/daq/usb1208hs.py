@@ -412,6 +412,11 @@ class USB1208HS(MCC, Daq):
                 pass
             self._active_memhandle = None
 
+    def close(self):
+        """Stop any background AO scan before releasing the board."""
+        self.stop_output()
+        super().close()
+
     def set_dio_direction(self, dio_channel, dio_direction):
         """Configure one DIO line as input (``I``) or output (``O``)."""
         self._validate_channel(dio_channel, self.dio_channel, "DIO")
