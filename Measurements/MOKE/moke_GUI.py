@@ -1,5 +1,6 @@
 """Generic PIEC MOKE GUI. Run python Measurements/MOKE/moke_GUI.py."""
 from functools import partial
+import gc
 import json
 import math
 from pathlib import Path
@@ -276,26 +277,46 @@ class MOKEApp(MeasurementApp):
         if self._worker is not None:
             return
         original = self.instrument_address_entries
+        roles = self._active_roles()
         try:
-            self.instrument_address_entries = {name: original[name] for name in self._active_roles()
+            self.instrument_address_entries = {name: original[name] for name in roles
                                               if original[name].get() not in (DAQ_ADDRESS, SOURCE_ADDRESS)}
             super().autodetect_instruments()
         finally:
             self.instrument_address_entries = original
-        if any(original[name].get() == DAQ_ADDRESS for name in self._active_roles()):
-            self._discover_daq()
+        has_daq_role = any(original[name].get() == DAQ_ADDRESS for name in roles)
+        unresolved = [name for name in roles if original[name].get().strip().upper() == 'VIRTUAL']
+        if has_daq_role or unresolved:
+            if self._discover_daq(quiet=not has_daq_role) and unresolved:
+                for name in unresolved:
+                    original[name].set(DAQ_ADDRESS)
+                print(f'Assigned {DAQ_ADDRESS} to: {", ".join(unresolved)}.')
         if original['field_controller'].get() == SOURCE_ADDRESS:
             self._discover_source()
         self._update_geometries()
 
-    def _discover_daq(self, target=None):
+    def _discover_daq(self, target=None, *, quiet=False):
         device = None
         try:
             board = int(target.get() if target is not None else self.connection_setup['board'])
-            device = _open_mcc_driver(Daq, board)
-            print(f'Detected shared DAQ: {device.idn()} (board {device.board_num})')
+            device = _open_mcc_driver(Daq, board, allow_generic=True)
+            device.set_input_mode(self.connection_setup['ai_mode'])
+            is_generic = bool(getattr(type(device), 'IS_GENERIC_FALLBACK', False))
+            driver = f'generic MCC fallback ({device.model})' if is_generic else type(device).__name__
+            summary = (f'Detected shared DAQ: {device.idn()} (board {device.board_num}, {driver}, '
+                       f'{self.connection_setup["ai_mode"]}: {len(device.ai_channel)} AI / {len(device.ao_channel)} AO)')
+            print(summary)
+            if is_generic:
+                messagebox.showwarning(
+                    'DAQ discovery (Generic MCC Fallback)',
+                    summary + '\n\nNo dedicated PIEC driver yet; verify wiring mode, voltage ranges, and sample rates.',
+                    parent=self.root,
+                )
+            return True
         except Exception as error:
-            messagebox.showerror('DAQ discovery', str(error), parent=self.root)
+            if not quiet:
+                messagebox.showerror('DAQ discovery', str(error), parent=self.root)
+            return False
         finally:
             _safe_close(device)
 
@@ -367,7 +388,7 @@ class MOKEApp(MeasurementApp):
                   'Shared DAQ channel uses the wiring for the selected geometry under DAQ channels.\n'
                   'Current or voltage source uses the instrument and calibration under Source settings.').grid(
                       row=3, column=0, columnspan=2, sticky='w', pady=(14, 0))
-        ttk.Label(daq_frame, text='Shared DAQ: MCC board number (e.g. USB-1208HS, USB-231)').grid(
+        ttk.Label(daq_frame, text='Shared DAQ: board number (e.g. USB-1208HS or generic DAQ)').grid(
             row=0, column=0, columnspan=2, sticky='w', pady=(12, 3))
         board = ttk.Entry(daq_frame)
         board.insert(0, self.connection_setup['board'])
@@ -552,7 +573,7 @@ class MOKEApp(MeasurementApp):
         self.close_instruments()
         try:
             if any(self.instrument_address_entries[name].get() == DAQ_ADDRESS for name in roles):
-                self._owned_daq = _open_mcc_driver(Daq, int(self.connection_setup['board']))
+                self._owned_daq = _open_mcc_driver(Daq, int(self.connection_setup['board']), allow_generic=True)
                 self._owned_daq.set_input_mode(self.connection_setup['ai_mode'])
             for name in roles:
                 if name == 'field_controller' and self.instrument_address_entries[name].get() == SOURCE_ADDRESS:
@@ -655,6 +676,11 @@ class MOKEApp(MeasurementApp):
         self.control_frame.grid()
         self._set_editing(False)
         self.status_label.configure(text='Running')
+        try:
+            self._updates.get_nowait()
+        except queue.Empty:
+            pass
+        gc.collect()
         self._worker = threading.Thread(target=self._acquire, daemon=False)
         self._worker.start()
 
@@ -723,6 +749,43 @@ class MOKEApp(MeasurementApp):
             pass
         self._updates.put_nowait(update)
 
+    def _save_run_plots(self):
+        if self.saveplots_entry.get():
+            try:
+                plot_path = Path(self.experiment.filename).with_suffix('.png')
+                self.fig.savefig(plot_path, dpi=300, bbox_inches='tight')
+                self.console.write(f'Saved plot: {plot_path}\n')
+            except Exception as error:
+                self.console.write(f'Save plot failed: {error}\n')
+        if self.save_kerr_entry.get():
+            try:
+                loop_df = None
+                if self._last_update:
+                    if (self._last_update.get('cycles', 0) >= 1
+                            and not self._last_update.get('average', pd.DataFrame()).empty):
+                        loop_df = self._last_update['average']
+                    elif self._last_update.get('has_completed_latest', False):
+                        loop_df = self._last_update.get('latest')
+                if loop_df is not None and not loop_df.empty:
+                    geom = self.inputs['Geometry'].get()
+                    colors = {'polar': '#1f4e78', 'longitudinal': '#b83b3b', 'transverse': '#2e7d5b'}
+                    kerr_path = str(Path(self.experiment.filename).with_suffix('')) + '_kerr.png'
+                    analysis = analyze_moke_dataframe(loop_df, field_source=self.experiment.field_source)
+                    plot_moke_loop(
+                        loop_df['field (Oe)'].to_numpy(),
+                        loop_df['signal (V)'].to_numpy(),
+                        analysis=analysis,
+                        title=f'{geom.capitalize()} MOKE',
+                        color=colors.get(geom, '#1f4e78'),
+                        save_path=kerr_path,
+                        show=False,
+                    )
+                    self.console.write(f'Saved Kerr plot: {kerr_path}\n')
+                else:
+                    self.console.write('Skipped Kerr plot: no completed loop acquired\n')
+            except Exception as error:
+                self.console.write(f'Save Kerr plot failed: {error}\n')
+
     def stop_measurement(self):
         if self._worker is not None:
             if self.experiment is not None:
@@ -730,78 +793,64 @@ class MOKEApp(MeasurementApp):
             self.status_label.configure(text='Stopping; saving acquired data and zeroing field…')
 
     def _poll(self):
+        should_reschedule = True
         try:
-            self._last_update = self._updates.get_nowait()
-            self._draw()
-            if self._last_update.get('status') == 'paused' and self.paused:
-                self.status_label.configure(text='Paused')
-        except queue.Empty:
-            pass
-        while True:
             try:
-                kind, message = self._events.get_nowait()
+                self._last_update = self._updates.get_nowait()
+                self._draw()
+                if self._last_update.get('status') == 'paused' and self.paused:
+                    self.status_label.configure(text='Paused')
             except queue.Empty:
-                break
-            if kind == 'log':
-                self.console.write(message)
-            elif kind == 'finished':
-                self._worker = None
-                self.control_frame.grid_remove()
-                self.run_button.grid()
-                self.run_button.state(['!disabled'])
-                self._set_editing(True)
-                # Experiment output is already zeroed and the owned DAQ closed.
-                # Base on_closing must not attempt another I/O on that device.
-                self.experiment = None
-                if self._closing:
-                    self._finish_close()
-                    return
-            else:
-                if kind == 'done' and self.experiment and self.experiment.filename:
-                    try:
-                        self._last_update = self._updates.get_nowait()
-                        self._draw()
-                    except queue.Empty:
-                        pass
-                    if self.saveplots_entry.get():
-                        plot_path = Path(self.experiment.filename).with_suffix('.png')
-                        self.fig.savefig(plot_path, dpi=300, bbox_inches='tight')
-                        self.console.write(f'Saved plot: {plot_path}\n')
-                    if self.save_kerr_entry.get():
-                        loop_df = None
-                        if self._last_update:
-                            if (self._last_update.get('cycles', 0) >= 1
-                                    and not self._last_update.get('average', pd.DataFrame()).empty):
-                                loop_df = self._last_update['average']
-                            elif self._last_update.get('has_completed_latest', False):
-                                loop_df = self._last_update.get('latest')
-                        if loop_df is not None and not loop_df.empty:
-                            geom = self.inputs['Geometry'].get()
-                            colors = {'polar': '#1f4e78', 'longitudinal': '#b83b3b', 'transverse': '#2e7d5b'}
-                            kerr_path = str(Path(self.experiment.filename).with_suffix('')) + '_kerr.png'
-                            analysis = analyze_moke_dataframe(loop_df, field_source=self.experiment.field_source)
-                            plot_moke_loop(
-                                loop_df['field (Oe)'].to_numpy(),
-                                loop_df['signal (V)'].to_numpy(),
-                                analysis=analysis,
-                                title=f'{geom.capitalize()} MOKE',
-                                color=colors.get(geom, '#1f4e78'),
-                                save_path=kerr_path,
-                                show=False,
-                            )
-                            self.console.write(f'Saved Kerr plot: {kerr_path}\n')
-                        else:
-                            self.console.write('Skipped Kerr plot: no completed loop acquired\n')
-                short_status = (
-                    f'{self.experiment.status}: {Path(self.experiment.filename).name}'
-                    if kind == 'done' and self.experiment and self.experiment.filename
-                    else message
-                )
-                self.status_label.configure(text=short_status)
-                self.console.write(message + '\n')
-                if kind == 'error':
-                    messagebox.showerror('MOKE acquisition failed', message, parent=self.root)
-        self._poll_id = self.root.after(60, self._poll)
+                pass
+            except Exception as error:
+                self.console.write(f'Plot update failed: {error}\n')
+
+            while True:
+                try:
+                    kind, message = self._events.get_nowait()
+                except queue.Empty:
+                    break
+                if kind == 'log':
+                    self.console.write(message)
+                elif kind == 'finished':
+                    self._worker = None
+                    self.control_frame.grid_remove()
+                    self.run_button.grid()
+                    self.run_button.state(['!disabled'])
+                    self._set_editing(True)
+                    # Experiment output is already zeroed and the owned DAQ closed.
+                    # Base on_closing must not attempt another I/O on that device.
+                    self.experiment = None
+                    if self._closing:
+                        should_reschedule = False
+                        self._finish_close()
+                        return
+                else:
+                    if kind == 'done' and self.experiment and self.experiment.filename:
+                        try:
+                            self._last_update = self._updates.get_nowait()
+                            self._draw()
+                        except queue.Empty:
+                            pass
+                        except Exception as error:
+                            self.console.write(f'Final plot update failed: {error}\n')
+                        self._save_run_plots()
+                    short_status = (
+                        f'{self.experiment.status}: {Path(self.experiment.filename).name}'
+                        if kind == 'done' and self.experiment and self.experiment.filename
+                        else message
+                    )
+                    self.status_label.configure(text=short_status)
+                    self.console.write(message + '\n')
+                    if kind == 'error':
+                        messagebox.showerror('MOKE acquisition failed', message, parent=self.root)
+        finally:
+            if should_reschedule:
+                try:
+                    if self.root.winfo_exists():
+                        self._poll_id = self.root.after(60, self._poll)
+                except tk.TclError:
+                    self._poll_id = None
 
     def _on_display_change(self, event=None):
         choice = self.inputs['Display'].get()
@@ -909,12 +958,20 @@ class MOKEApp(MeasurementApp):
             self.analysis_note_var.set(scope)
 
     def on_closing(self):
-        if self._worker is not None:
+        if self._worker is not None and self._worker.is_alive():
             self._closing = True
             self.stop_measurement()
             return
-        if hasattr(self, '_poll_id'):
-            self.root.after_cancel(self._poll_id)
+        if self._worker is not None:
+            self._worker = None
+            if not self.instruments and self._owned_daq is None and self._owned_source is None:
+                self.experiment = None
+        if getattr(self, '_poll_id', None) is not None:
+            try:
+                self.root.after_cancel(self._poll_id)
+            except tk.TclError:
+                pass
+            self._poll_id = None
         self._finish_close()
 
     def _finish_close(self):

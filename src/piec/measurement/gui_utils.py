@@ -7,6 +7,7 @@ from tkinter import filedialog, messagebox
 import matplotlib
 matplotlib.use('TkAgg')
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
 from piec.drivers.autodetect import (
     autodetect, _dynamic_driver_scan, _import_class_from_path,
@@ -32,6 +33,17 @@ plot_layout_params = {
             "figure.autolayout": True, # Decrease white margins
             "figure.figsize": (6, 4) # Slightly taller default
         }
+
+def _instrument_address(instrument):
+    """Return a driver's address string without triggering Instrument.__getattr__."""
+    try:
+        address = object.__getattribute__(instrument, 'resource_name')
+    except AttributeError:
+        address = None
+    if isinstance(address, str) and address:
+        return address
+    return object.__getattribute__(instrument, 'instrument').resource_name
+
 
 class ConsoleRedirector:
     def __init__(self, text_widget, tag="stdout"):
@@ -283,7 +295,7 @@ class MeasurementApp:
                 if instrument is None:
                     print(f'No {name} detected; keeping {entry.get()}.')
                     continue
-                address = instrument.instrument.resource_name
+                address = _instrument_address(instrument)
                 entry['values'] = list(dict.fromkeys(list(entry['values']) + [address]))
                 entry.set(address)
                 print(f'Detected {name} at {address}')
@@ -383,7 +395,8 @@ class MeasurementApp:
         self.plot_frame = ttk.LabelFrame(parent, text="ACQUIRED DATA", padding=5, style="Card.TLabelframe")
         self.plot_frame.grid(row=0, column=0, sticky="nsew") 
         
-        self.fig, self.ax = plt.subplots() 
+        self.fig = Figure()
+        self.ax = self.fig.add_subplot(111)
         self.canvas = FigureCanvasTkAgg(self.fig, master=self.plot_frame)
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
 
@@ -676,9 +689,8 @@ class MeasurementApp:
             
     def get_visa_resources(self):
         try:
-            from pyvisa import ResourceManager
-            rm = ResourceManager()
-            return list(rm.list_resources())
+            from piec.drivers.utilities import PiecManager
+            return list(PiecManager().list_resources())
         except Exception as e:
-            print(f"WARNING: pyvisa setup failed or no resources found: {e}")
+            print(f"WARNING: resource discovery failed or no resources found: {e}")
             return []
