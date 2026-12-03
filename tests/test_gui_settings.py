@@ -390,19 +390,29 @@ def test_shutdown_reports_lost_connection_and_still_closes(open_gui, monkeypatch
 def test_get_visa_resources_uses_piec_manager(monkeypatch):
     from types import SimpleNamespace
     import piec.drivers.utilities as utilities_module
-    from piec.measurement.gui_utils import MeasurementApp
 
-    monkeypatch.setattr(
-        utilities_module,
-        "PiecManager",
-        lambda: SimpleNamespace(
-            list_resources=lambda: ("GPIB0::9::INSTR", "MCC::USB-231::01A2B3C4")
-        ),
-    )
-    assert MeasurementApp.get_visa_resources(SimpleNamespace()) == [
-        "GPIB0::9::INSTR",
-        "MCC::USB-231::01A2B3C4",
-    ]
+    try:
+        probe = tk.Tk()
+        probe.withdraw()
+    except tk.TclError:
+        pytest.skip('A desktop display is required to import gui_utils')
+
+    try:
+        from piec.measurement.gui_utils import MeasurementApp
+
+        monkeypatch.setattr(
+            utilities_module,
+            "PiecManager",
+            lambda: SimpleNamespace(
+                list_resources=lambda: ("GPIB0::9::INSTR", "MCC::USB-231::01A2B3C4")
+            ),
+        )
+        assert MeasurementApp.get_visa_resources(SimpleNamespace()) == [
+            "GPIB0::9::INSTR",
+            "MCC::USB-231::01A2B3C4",
+        ]
+    finally:
+        probe.destroy()
 
 
 def test_autodetect_supports_mcc_resource_name(open_gui, monkeypatch):
