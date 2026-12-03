@@ -17,7 +17,7 @@ from .instrument import Instrument
 # error on initialization.
 try:
     from mcculw import ul
-    from mcculw.enums import BoardInfo, ErrorCode
+    from mcculw.enums import BoardInfo, ErrorCode, InterfaceType
     from mcculw.ul import ULError
     from mcculw.device_info import DaqDeviceInfo
     mcc_ul_imported = True
@@ -27,9 +27,22 @@ except:
     ul = None
     BoardInfo = None
     ErrorCode = None
+    InterfaceType = None
     ULError = None
     DaqDeviceInfo = None
     mcc_ul_imported = False
+
+
+def _find_mcc_device(address):
+    """Return the MCC inventory descriptor matching an 'MCC::<product>[::<uid>]' address."""
+    parts = address.split("::", 2)
+    target_product = parts[1] if len(parts) > 1 else ""
+    target_uid = parts[2] if len(parts) > 2 else ""
+    ul.ignore_instacal()
+    devices = ul.get_daq_device_inventory(InterfaceType.ANY)
+    if target_uid:
+        return next((d for d in devices if str(d.unique_id) == target_uid), None)
+    return next((d for d in devices if d.product_name == target_product), None)
 
 
 class MCC(Instrument):
@@ -44,10 +57,12 @@ class MCC(Instrument):
     
     def __init__(self, address, check_params=False, verbose=False, **kwargs):
         """
-        Connects to the MCC DAQ device using its Board Number.
+        Connects to the MCC DAQ device using a board number or resource string.
         
         Args:
-            address (str or int): The MCC Board Number (e.g., "0" or 0).
+            address (str or int): MCC Board Number (e.g., "0" or 0) or an MCC
+                resource string from ``PiecManager().list_resources()``
+                (e.g., "MCC::USB-231::<unique_id>").
             check_params (bool): Enable automatic parameter validation.
             verbose (bool): If True, prints status messages.
             **kwargs: Reserved for device-specific connection options.
@@ -63,14 +78,30 @@ class MCC(Instrument):
             verbose=verbose,
         )
 
-        try:
-            # The 'address' is the board number, not a VISA string
-            self.board_num = int(address)
-        except (ValueError, TypeError):
-            raise ValueError(
-                f"Invalid address '{address}'. Must be an MCC Board Number "
-                "(e.g., '0')."
-            )
+        created_board = False
+        if isinstance(address, str) and address.upper().startswith("MCC::"):
+            device = _find_mcc_device(address)
+            if device is None:
+                raise ConnectionError(f"No MCC device found matching '{address}'.")
+            self.board_num = int(kwargs.get("board_num", 0))
+            try:
+                ul.create_daq_device(self.board_num, device)
+            except ULError as e:
+                raise ConnectionError(
+                    f"Failed to connect to MCC device '{address}' on board {self.board_num}. Error: {e}"
+                ) from e
+            created_board = True
+            self.resource_name = f"MCC::{device.product_name}::{device.unique_id}"
+        else:
+            try:
+                # The 'address' is the board number, not a VISA string
+                self.board_num = int(address)
+            except (ValueError, TypeError):
+                raise ValueError(
+                    f"Invalid address '{address}'. Must be an MCC Board Number "
+                    "(e.g., '0')."
+                )
+            self.resource_name = str(self.board_num)
         
         # Store the (real) UL object and enums
         self.board = ul
@@ -100,6 +131,11 @@ class MCC(Instrument):
                         print(f"MCC: Could not fetch AO info: {e}")
 
         except ULError as e:
+            if created_board:
+                try:
+                    self.board.release_daq_device(self.board_num)
+                except Exception:
+                    pass
             raise ConnectionError(
                 f"Failed to connect to MCC board {self.board_num}. Error: {e}"
             ) from e

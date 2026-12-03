@@ -277,19 +277,25 @@ class MOKEApp(MeasurementApp):
         if self._worker is not None:
             return
         original = self.instrument_address_entries
+        roles = self._active_roles()
         try:
-            self.instrument_address_entries = {name: original[name] for name in self._active_roles()
+            self.instrument_address_entries = {name: original[name] for name in roles
                                               if original[name].get() not in (DAQ_ADDRESS, SOURCE_ADDRESS)}
             super().autodetect_instruments()
         finally:
             self.instrument_address_entries = original
-        if any(original[name].get() == DAQ_ADDRESS for name in self._active_roles()):
-            self._discover_daq()
+        has_daq_role = any(original[name].get() == DAQ_ADDRESS for name in roles)
+        unresolved = [name for name in roles if original[name].get().strip().upper() == 'VIRTUAL']
+        if has_daq_role or unresolved:
+            if self._discover_daq(quiet=not has_daq_role) and unresolved:
+                for name in unresolved:
+                    original[name].set(DAQ_ADDRESS)
+                print(f'Assigned {DAQ_ADDRESS} to: {", ".join(unresolved)}.')
         if original['field_controller'].get() == SOURCE_ADDRESS:
             self._discover_source()
         self._update_geometries()
 
-    def _discover_daq(self, target=None):
+    def _discover_daq(self, target=None, *, quiet=False):
         device = None
         try:
             board = int(target.get() if target is not None else self.connection_setup['board'])
@@ -306,8 +312,11 @@ class MOKEApp(MeasurementApp):
                     summary + '\n\nNo dedicated PIEC driver yet; verify wiring mode, voltage ranges, and sample rates.',
                     parent=self.root,
                 )
+            return True
         except Exception as error:
-            messagebox.showerror('DAQ discovery', str(error), parent=self.root)
+            if not quiet:
+                messagebox.showerror('DAQ discovery', str(error), parent=self.root)
+            return False
         finally:
             _safe_close(device)
 

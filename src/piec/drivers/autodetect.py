@@ -146,6 +146,24 @@ def _dynamic_driver_scan(verbose=False):
 
     return found_registry
 
+def _match_mcc_device(devices, target_identifier):
+    """Select an MCC device descriptor matching ``target_identifier``."""
+    if not target_identifier:
+        return devices[0]
+    t_str = str(target_identifier)
+    if t_str.upper().startswith("MCC::"):
+        parts = t_str.split("::", 2)
+        target_product = parts[1] if len(parts) > 1 else ""
+        target_uid = parts[2] if len(parts) > 2 else ""
+        if target_uid:
+            return next((dev for dev in devices if str(dev.unique_id) == target_uid), None)
+        return next((dev for dev in devices if dev.product_name == target_product), None)
+    for dev in devices:
+        if t_str in dev.product_name or t_str in str(dev.unique_id) or t_str == str(dev.product_id):
+            return dev
+    return devices[0]
+
+
 def _setup_mcc_device(target_identifier=None, board_num=0, verbose=False, *, product_names=None):
     if not MCC_AVAILABLE or ul is None: return False
     ul.ignore_instacal()
@@ -387,13 +405,17 @@ def autodetect(address=None, verbose=False, required_type=None, **kwargs):
         return None
 
     # 1. MCC Logic
-    is_mcc = (address is None) or (MCC_AVAILABLE and "::" not in str(address))
+    is_mcc_address = isinstance(address, str) and address.upper().startswith("MCC::")
+    is_mcc = is_mcc_address or (address is None) or (MCC_AVAILABLE and "::" not in str(address))
     if isinstance(address, str) and address.lower() in NON_MCC_KEYWORDS:
         is_mcc = False
 
     if is_mcc and MCC_AVAILABLE:
-        product_name = _setup_mcc_device(address, 0, verbose=verbose)
-        if product_name:
+        ul.ignore_instacal()
+        devices = ul.get_daq_device_inventory(InterfaceType.ANY)
+        target_device = _match_mcc_device(devices, address) if devices else None
+        if target_device is not None:
+            product_name = target_device.product_name
             registry = _load_registry_cache()
             match = next((v for k, v in registry.items() if k in product_name), None)
             if not match:
@@ -401,22 +423,25 @@ def autodetect(address=None, verbose=False, required_type=None, **kwargs):
                 registry.update(new_reg)
                 _save_registry_cache(registry)
                 match = next((v for k, v in registry.items() if k in product_name), None)
-            if match:
-                cls = _import_class_from_path(match)
-                if cls and required_type and not issubclass(cls, required_type):
-                    return None
-                if cls: 
-                    return cls(address=0, verbose=verbose, **kwargs)
-            if required_type and not issubclass(MCC, required_type):
-                 return None
-            return MCC(address=0, verbose=verbose, **kwargs)
+            cls = _import_class_from_path(match) if match else None
+            if cls is None:
+                cls = MCC
+            if required_type and not issubclass(cls, required_type):
+                return None
+            resource_name = f"MCC::{target_device.product_name}::{target_device.unique_id}"
+            try:
+                return cls(address=resource_name, verbose=verbose, **kwargs)
+            except Exception as e:
+                if verbose:
+                    print(f"MCC Config Error: {e}")
+                return None
         elif address is None:
             pass
-        elif is_mcc and "::" not in str(address):
-             return None
+        elif is_mcc_address or "::" not in str(address):
+            return None
 
     # 2. SCPI Logic
-    if address and "::" in str(address):
+    if address and "::" in str(address) and not is_mcc_address:
         if verbose:
             print(f"Autodetect: Probing {address}...")
         temp_inst = None

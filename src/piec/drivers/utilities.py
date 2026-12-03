@@ -88,7 +88,7 @@ def list_mcc_resources():
         if devices:
             for device in devices:
                 # Create a descriptive string for each device
-                device_string = f"{device.product_name} ({device.unique_id}) - Device ADDRESS = {device.product_id}"
+                device_string = f"MCC::{device.product_name}::{device.unique_id}"
                 formatted_list.append(device_string)
         return formatted_list
     except Exception as e:

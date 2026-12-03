@@ -385,3 +385,43 @@ def test_shutdown_reports_lost_connection_and_still_closes(open_gui, monkeypatch
         app.root.winfo_exists()
     assert sys.stdout is app.original_stdout
     assert sys.stderr is app.original_stderr
+
+
+def test_get_visa_resources_uses_piec_manager(monkeypatch):
+    from types import SimpleNamespace
+    import piec.drivers.utilities as utilities_module
+    from piec.measurement.gui_utils import MeasurementApp
+
+    monkeypatch.setattr(
+        utilities_module,
+        "PiecManager",
+        lambda: SimpleNamespace(
+            list_resources=lambda: ("GPIB0::9::INSTR", "MCC::USB-231::01A2B3C4")
+        ),
+    )
+    assert MeasurementApp.get_visa_resources(SimpleNamespace()) == [
+        "GPIB0::9::INSTR",
+        "MCC::USB-231::01A2B3C4",
+    ]
+
+
+def test_autodetect_supports_mcc_resource_name(open_gui, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from piec.drivers.daq.daq import Daq
+    from piec.measurement import gui_utils
+
+    class DaqApp(gui_utils.MeasurementApp):
+        _instruments = ("daq",)
+
+    app = open_gui(DaqApp)
+    mcc_probe = SimpleNamespace(resource_name="MCC::USB-231::01A2B3C4", close=Mock())
+    detector = Mock(return_value=mcc_probe)
+    monkeypatch.setattr(gui_utils, "autodetect", detector)
+    monkeypatch.setattr(app, "_manual_driver", lambda name: None)
+
+    app.autodetect_instruments()
+
+    assert app.instrument_address_entries["daq"].get() == "MCC::USB-231::01A2B3C4"
+    mcc_probe.close.assert_called_once_with()
+    assert detector.call_args.kwargs["required_type"] is Daq
