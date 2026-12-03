@@ -35,6 +35,7 @@ that enables scientists to quickly test and build new experimental setups.
    measurements/ferroelectric
    measurements/iv_sweep
    measurements/moke
+   measurements/stfmr
 
 .. toctree::
    :maxdepth: 2

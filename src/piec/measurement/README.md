@@ -12,6 +12,7 @@ This directory contains classes for managing discrete waveform generation, measu
 - **`iv_sweep.py`**: Contains `IVSweep` for sourcemeter voltage sweeps.
 - **`amr.py`**: Re-exports `AMR` and magneto-transport helpers.
 - **`moke.py`**: `MOKE(Experiment)` for optical hysteresis loops and cycle averaging.
+- **`stfmr.py`**: `STFMR(Experiment)` for spin-torque ferromagnetic resonance sweeps over magnetic field, RF frequency/power, lock-in frequency, and optional sample angle.
 
 `Experiment` provides save-directory initialization, metadata collection, and
 independent history snapshots. `DiscreteWaveform`, `IVSweep`, and

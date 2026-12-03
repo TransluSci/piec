@@ -8,7 +8,7 @@ import queue
 import threading
 import sys
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import filedialog, messagebox, ttk
 import numpy as np
 import pandas as pd
 
@@ -99,8 +99,19 @@ class MOKEApp(MeasurementApp):
         self.inputs = {}
         self._input(self.static_frame, 'Geometry', 'longitudinal', GEOMETRIES, row=4)
         self._input(self.static_frame, 'Mode', 'stepped', ('stepped', 'continuous'), row=5)
+        ttk.Label(self.static_frame, text='Field calibration CSV:').grid(row=6, column=0, sticky='w')
+        self.field_cal_entry = ttk.Entry(self.static_frame, width=26)
+        self.field_cal_entry.grid(row=6, column=1, sticky='ew', pady=2)
+        def _browse_field_cal():
+            chosen = filedialog.askopenfilename(
+                parent=self.root, filetypes=[('CSV files', '*.csv'), ('All files', '*.*')])
+            if chosen:
+                self.field_cal_entry.delete(0, tk.END)
+                self.field_cal_entry.insert(0, chosen)
+        self.field_cal_browse = ttk.Button(self.static_frame, text='BROWSE', command=_browse_field_cal)
+        self.field_cal_browse.grid(row=6, column=2, padx=5, sticky='ew')
         self.geometry_note = ttk.Label(self.static_frame, wraplength=470, foreground='#B9C6D1')
-        self.geometry_note.grid(row=6, column=0, columnspan=3, sticky='w', pady=(4, 0))
+        self.geometry_note.grid(row=7, column=0, columnspan=3, sticky='w', pady=(4, 0))
         plot_axes = ('field (Oe)', 'time (s)', 'requested field (Oe)', 'signal (V)')
         self._input(self.plot_config_frame, 'Display', 'Cycle average',
                     ('Cycle average', 'Most recent cycle', 'Live signal'), row=0)
@@ -218,6 +229,7 @@ class MOKEApp(MeasurementApp):
                 ('Points per cycle / average', '200'),
                 ('Input sample rate (Hz)', '10000'),
                 ('Initial endpoint hold (s)', '0'),
+                ('Field offset (Oe)', '0'),
             ]
         else:
             fields = [
@@ -227,6 +239,7 @@ class MOKEApp(MeasurementApp):
                 ('Points per cycle / average', '200'),
                 ('Point dwell (s)', '0.001'),
                 ('Initial endpoint hold (s)', '0'),
+                ('Field offset (Oe)', '0'),
             ]
             if self.use_gaussmeter.get():
                 fields.extend([
@@ -643,6 +656,8 @@ class MOKEApp(MeasurementApp):
                                              if self.use_gaussmeter.get() and mode == 'stepped'
                                              and values.get('Field tolerance (Oe, optional)', '').strip() else None),
                             settle_timeout=float(values.get('Settling timeout (s)', 10)),
+                            field_calibration=self.field_cal_entry.get().strip() or None,
+                            field_offset=float(values.get('Field offset (Oe)', 0)),
                             save_dir=self.save_dir_entry.get(), on_update=self._queue_update)
             instruments = self._connect_roles(roles, profile)
             self.experiment = MOKE(instruments['field_controller'], instruments['dmm'],
@@ -684,6 +699,8 @@ class MOKEApp(MeasurementApp):
             widget.state(state)
         self.setup_button.state(state)
         self.gaussmeter_toggle.state(state)
+        self.field_cal_entry.state(state)
+        self.field_cal_browse.state(state)
         if enabled:
             self._update_gaussmeter()
 

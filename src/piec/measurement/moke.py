@@ -1,9 +1,11 @@
 """Instrument-independent optical hysteresis acquisition and averaging."""
+from pathlib import Path
 import threading
 import time
 import numpy as np
 import pandas as pd
 
+from .calibration import FieldCalibration
 from .experiment import Experiment
 from ..analysis.utilities import create_measurement_filename, metadata_and_data_to_csv
 from ..drivers.daq.daq import Daq
@@ -35,6 +37,7 @@ class MOKE(Experiment):
                  discard_cycles=0, dwell_time=0.001, field_tolerance=None,
                  settle_timeout=10.0, initial_hold=0.0, mode='stepped',
                  cycle_period=0.2, sample_rate=10000,
+                 field_calibration=None, field_offset=0.0,
                  save_dir='scratch', on_update=None):
         self.field_controller, self.dmm, self.gaussmeter = field_controller, dmm, gaussmeter
         self.geometry = geometry.lower()
@@ -45,7 +48,19 @@ class MOKE(Experiment):
         self.mode = mode
         self.cycle_period = cycle_period if mode == 'continuous' else None
         self.sample_rate = sample_rate if mode == 'continuous' else None
-        self.field_source = 'measured' if gaussmeter is not None else 'estimated'
+        self._field_calibration = (
+            field_calibration if isinstance(field_calibration, FieldCalibration)
+            else (FieldCalibration(field_calibration) if field_calibration is not None else None)
+        )
+        self.field_calibration = (
+            self._field_calibration.source if self._field_calibration is not None
+            else (str(field_calibration) if isinstance(field_calibration, (str, Path)) else None)
+        )
+        self.field_offset = float(field_offset)
+        self.field_source = (
+            'measured' if gaussmeter is not None
+            else ('calibrated' if self._field_calibration is not None else 'estimated')
+        )
         self.gaussmeter_channel = gaussmeter_channel if gaussmeter is not None else None
         self._on_update = on_update
         self._cancel, self._pause = threading.Event(), threading.Event()
@@ -93,6 +108,12 @@ class MOKE(Experiment):
                 raise ValueError('Positive field tolerance requires a gaussmeter')
             if self.mode != 'stepped':
                 raise ValueError('Field settling tolerance applies only to stepped acquisition')
+        if not np.isfinite(self.field_offset):
+            raise ValueError('field_offset must be finite')
+        if self._field_calibration is not None and self.gaussmeter is None:
+            cal_lo, cal_hi = self._field_calibration.raw_range
+            if cal_lo > self.field_min or cal_hi < self.field_max:
+                raise ValueError('Requested field exceeds calibrated raw_field range')
         limits = getattr(self.field_controller, 'field', None)
         if limits is not None and (limits[0] > self.field_min or limits[1] < self.field_max):
             raise ValueError('Requested field exceeds configured output limits')
@@ -286,6 +307,10 @@ class MOKE(Experiment):
                     return True
                 time.sleep(0)
 
+    def _calibrate_field(self, raw):
+        calibrated = self._field_calibration.sample_from_raw(raw) if self._field_calibration is not None else raw
+        return calibrated + self.field_offset
+
     def _settled_field(self, requested):
         if self._wait_interval(self.dwell_time):
             return None
@@ -294,8 +319,9 @@ class MOKE(Experiment):
         while True:
             deadline += self._paused_seconds - paused_seconds
             paused_seconds = self._paused_seconds
-            field = (float(self.gaussmeter.get_field(channel=self.gaussmeter_channel))
-                     if self.gaussmeter is not None else float(requested))
+            raw = (float(self.gaussmeter.get_field(channel=self.gaussmeter_channel))
+                   if self.gaussmeter is not None else float(requested))
+            field = float(self._calibrate_field(raw))
             if not np.isfinite(field):
                 raise ValueError('Nonfinite magnetic field reading')
             if self.field_tolerance is None or abs(field - requested) <= self.field_tolerance:
@@ -387,8 +413,9 @@ class MOKE(Experiment):
                 else:
                     phase = (indices % samples_per_cycle) * (4.0 / samples_per_cycle)
                     requested = np.interp(phase, np.arange(5), vertices)
-                field = (self.gaussmeter.field_from_voltage(chunk_df.iloc[:, 2].to_numpy())
-                         if self.gaussmeter is not None else requested)
+                raw_field = (self.gaussmeter.field_from_voltage(chunk_df.iloc[:, 2].to_numpy())
+                             if self.gaussmeter is not None else requested)
+                field = self._calibrate_field(raw_field)
                 cycle_nums = indices // samples_per_cycle
                 frame = pd.DataFrame({
                     'time (s)': times,
@@ -452,8 +479,9 @@ class MOKE(Experiment):
                         break
                     t0 = time.perf_counter()
                     self.field_controller.set_field(float(requested))
-                    field = (float(self.gaussmeter.get_field(channel=self.gaussmeter_channel))
-                             if self.gaussmeter is not None else float(requested))
+                    raw_field = (float(self.gaussmeter.get_field(channel=self.gaussmeter_channel))
+                                 if self.gaussmeter is not None else float(requested))
+                    field = float(self._calibrate_field(raw_field))
                     signal = float(self.dmm.get_voltage())
                     io_time = time.perf_counter() - t0
                     if not np.isfinite([field, signal]).all():

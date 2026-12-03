@@ -35,5 +35,7 @@ Notebooks live in the repository's ``Measurements/`` directory:
   current-voltage measurements.
 * `MOKE <https://github.com/TransluSci/piec/blob/master/Measurements/MOKE/MOKE_testing.ipynb>`_:
   magneto-optic Kerr effect measurements.
+* `ST-FMR <https://github.com/TransluSci/piec/blob/master/Measurements/STFMR/STFMR_testing.ipynb>`_:
+  spin-torque ferromagnetic resonance measurements.
 
 Review each notebook's instrument addresses and settings before running.

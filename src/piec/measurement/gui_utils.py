@@ -201,6 +201,7 @@ class MeasurementApp:
             'awg': 'AWG', 'oscilloscope': 'Oscilloscope', 'scope': 'Oscilloscope',
             'dmm': 'DMM', 'dc_calibrator': 'Calibrator', 'calibrator': 'Calibrator',
             'stepper_motor': 'Stepper', 'stepper': 'Stepper', 'lockin': 'Lock-in',
+            'rf_source': 'RF Source',
         }
         self.instrument_frame = ttk.Frame(self.static_frame, style='Card.TFrame')
         self.instrument_frame.grid(row=1, column=0, columnspan=2, sticky='ew')
@@ -563,7 +564,7 @@ class MeasurementApp:
                 next_widget = children[index + 1]
                 if isinstance(next_widget, (ttk.Entry, ttk.Combobox)):
                     yield widget.cget("text").rstrip(":"), next_widget
-            elif isinstance(widget, (ttk.Frame, ttk.LabelFrame)):
+            elif isinstance(widget, (ttk.Frame, ttk.LabelFrame, tk.Canvas, tk.Frame)):
                 yield from self._settings_widgets(widget)
 
     def _extract_frame_settings(self, frame):
