@@ -1,5 +1,7 @@
 """Standard MOKE hysteresis-loop analysis and publication-style plotting."""
 from pathlib import Path
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
 import numpy as np
@@ -348,7 +350,12 @@ def plot_moke_loop(
             'svg.fonttype': 'none',
             'axes.linewidth': 1.1,
         }):
-            fig, ax = plt.subplots(figsize=(4.6, 4.0), dpi=300)
+            if show:
+                fig, ax = plt.subplots(figsize=(4.6, 4.0), dpi=300)
+            else:
+                fig = Figure(figsize=(4.6, 4.0), dpi=300)
+                FigureCanvasAgg(fig)
+                ax = fig.add_subplot(111)
     else:
         fig = ax.figure
 
@@ -374,8 +381,6 @@ def plot_moke_loop(
             fig.savefig(save_path, dpi=300, bbox_inches='tight')
         if show:
             plt.show()
-        else:
-            plt.close(fig)
     elif save_path is not None:
         fig.savefig(save_path, dpi=300, bbox_inches='tight')
 
